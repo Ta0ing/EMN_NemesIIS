@@ -1,0 +1,18 @@
+# 编译产物
+cve-2026-142748-scan
+dist/
+易网管智能检测-NemesIIS/
+*.zip
+
+# 运行产物
+results.json
+results.csv
+*.log
+logs/
+data/
+
+# 系统
+.DS_Store
+
+# 内部资产相关文档（含内网 IP，不入库）
+192.168.1.50-修复文档.md

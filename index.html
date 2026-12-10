@@ -1,0 +1,995 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>易网管智能检测-NemesIIS · CVE-2026-142748</title>
+<link rel="icon" href="/logo.ico">
+<style>
+  /* ==== Arco Design tokens ==== */
+  :root{
+    --blue-1:#E8F3FF; --blue-2:#BEDAFF; --blue-3:#94BFFF; --blue-5:#4080FF; --blue-6:#165DFF; --blue-7:#0E42D2;
+    --red-1:#FFECE8; --red-2:#FBACA3; --red-6:#F53F3F;
+    --orange-1:#FFF7E8; --orange-2:#FFCF8B; --orange-6:#FF7D00;
+    --green-1:#E8FFEA; --green-2:#AFF0B5; --green-6:#00B42A;
+    --purple-1:#F5E8FF; --purple-2:#DDBEF6; --purple-6:#722ED1;
+    --gray-1:#F7F8FA; --gray-2:#F2F3F5; --gray-3:#E5E6EB; --gray-4:#C9CDD4;
+    --text-1:#1D2129; --text-2:#4E5969; --text-3:#86909C; --text-4:#C9CDD4;
+    --radius:2px; --radius-md:4px;
+    --bg-opacity:.38;   /* 背景图透明度：调大更明显，调小更干净 */
+    --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--gray-2);color:var(--text-1);font-family:var(--font);
+    font-size:14px;line-height:1.5715;-webkit-font-smoothing:antialiased}
+
+  /* ==== Background (1.png) ==== */
+  .bg-layer,.bg-veil{position:fixed;inset:0;pointer-events:none}
+  .bg-layer{z-index:0;background:var(--gray-2) url('/bg.png') center center/cover no-repeat;
+    opacity:var(--bg-opacity,.38)}
+  .bg-veil{z-index:0;background:linear-gradient(180deg,
+      rgba(242,243,245,var(--veil-top,.30)) 0%,
+      rgba(242,243,245,var(--veil-mid,.62)) 45%,
+      rgba(242,243,245,var(--veil-bottom,.88)) 100%)}
+  body.no-bg .bg-layer,body.no-bg .bg-veil{display:none}
+
+  .switch{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--text-3);cursor:pointer;user-select:none}
+  .switch .track{width:28px;height:16px;border-radius:8px;background:var(--gray-4);position:relative;transition:background .15s}
+  .switch .track i{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;
+    transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+  .switch input{display:none}
+  .switch input:checked+.track{background:var(--blue-6)}
+  .switch input:checked+.track i{transform:translateX(12px)}
+
+  /* ==== Layout ==== */
+  .topnav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.88);
+    backdrop-filter:saturate(1.6) blur(10px);-webkit-backdrop-filter:saturate(1.6) blur(10px);
+    border-bottom:1px solid var(--gray-3)}
+  .topnav .inner{max-width:1440px;margin:0 auto;height:56px;padding:0 20px;display:flex;align-items:center;gap:10px}
+  .logo{width:28px;height:28px;border-radius:var(--radius-md);object-fit:contain;flex:none}
+  .brand{font-size:16px;font-weight:600;letter-spacing:.2px}
+  .brand small{font-weight:400;color:var(--text-3);font-size:12px;margin-left:8px}
+  .topnav .spacer{margin-left:auto}
+  .topnav .hint{color:var(--text-3);font-size:12px}
+  main{position:relative;z-index:1;max-width:1440px;margin:0 auto;padding:20px}
+
+  /* ==== Card ==== */
+  .card{background:#fff;border:1px solid var(--gray-3);border-radius:var(--radius-md);padding:20px}
+  .card+.card,.card+.stats,.stats+.card{margin-top:16px}
+  .card-title{font-size:16px;font-weight:500;margin:0 0 4px}
+  .card-sub{font-size:13px;color:var(--text-3);margin:0 0 16px}
+
+  /* ==== Form controls ==== */
+  .textarea{display:block;width:100%;height:150px;resize:vertical;background:#fff;color:var(--text-1);
+    border:1px solid var(--gray-3);border-radius:var(--radius);padding:8px 12px;
+    font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;transition:border-color .1s}
+  .textarea:hover{border-color:var(--gray-4)}
+  .textarea:focus{outline:none;border-color:var(--blue-6)}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+  .row+.row{margin-top:16px}
+  .field{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2)}
+  .input{height:32px;padding:0 12px;background:#fff;color:var(--text-1);border:1px solid var(--gray-3);
+    border-radius:var(--radius);font:14px var(--font);transition:border-color .1s}
+  .input:hover{border-color:var(--gray-4)}
+  .input:focus{outline:none;border-color:var(--blue-6)}
+  .input.num{width:72px;text-align:center;font-variant-numeric:tabular-nums}
+  .check{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2);cursor:pointer;user-select:none}
+  .check input{width:16px;height:16px;margin:0;accent-color:var(--blue-6);cursor:pointer}
+
+  /* ==== Button ==== */
+  .btn{height:32px;padding:0 15px;border-radius:var(--radius);border:1px solid transparent;background:var(--gray-2);
+    color:var(--text-1);font:14px var(--font);cursor:pointer;transition:background .1s,border-color .1s,color .1s;
+    display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+  .btn:hover{background:var(--gray-3)}
+  .btn:active{background:var(--gray-3)}
+  .btn-primary{background:var(--blue-6);color:#fff}
+  .btn-primary:hover{background:var(--blue-5)}
+  .btn-primary:active{background:var(--blue-7)}
+  .btn-primary:disabled{background:var(--blue-3);color:#fff;cursor:not-allowed}
+  .btn-outline{background:#fff;border-color:var(--gray-3);color:var(--text-1)}
+  .btn-outline:hover{border-color:var(--blue-6);color:var(--blue-6);background:#fff}
+  .btn-danger{background:#fff;border-color:var(--red-2);color:var(--red-6)}
+  .btn-danger:hover{background:var(--red-1);border-color:var(--red-6)}
+  .btn:disabled{background:var(--gray-1);border-color:var(--gray-3);color:var(--text-4);cursor:not-allowed}
+  .btn-lg{height:36px;padding:0 20px;font-size:14px}
+
+  /* ==== Status / progress ==== */
+  .status{font-size:13px;color:var(--text-3);display:inline-flex;align-items:center;gap:8px}
+  .status .dot{width:6px;height:6px;border-radius:50%;background:var(--green-6);flex:none}
+  .status.running .dot{background:var(--blue-6);animation:pulse 1.1s infinite}
+  .status.error{color:var(--red-6)}
+  .status.error .dot{background:var(--red-6)}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+  .progress{height:4px;background:var(--gray-3);border-radius:0;margin-top:16px;overflow:hidden}
+  #bar{height:100%;width:0;background:var(--blue-6);transition:width .2s}
+
+  /* ==== Statistic ==== */
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px}
+  .stat{background:#fff;border:1px solid var(--gray-3);border-radius:var(--radius-md);padding:16px 20px}
+  .stat .k{font-size:13px;color:var(--text-3);display:flex;align-items:center;gap:6px}
+  .stat .k i{width:6px;height:6px;border-radius:50%;background:var(--gray-4);flex:none}
+  .stat .v{font-size:26px;font-weight:600;line-height:1.25;margin-top:6px;font-variant-numeric:tabular-nums;color:var(--text-1)}
+  .stat.red .k i{background:var(--red-6)}      .stat.red .v{color:var(--red-6)}
+  .stat.orange .k i{background:var(--orange-6)} .stat.orange .v{color:var(--orange-6)}
+  .stat.purple .k i{background:var(--purple-6)} .stat.purple .v{color:var(--purple-6)}
+  .stat.green .k i{background:var(--green-6)}   .stat.green .v{color:var(--green-6)}
+  .stat.gray .k i{background:var(--text-3)}     .stat.gray .v{color:var(--text-2)}
+
+  /* ==== Segmented (Arco Radio.Group type=button) ==== */
+  .segmented{display:inline-flex;background:#fff;border:1px solid var(--gray-3);border-radius:var(--radius);overflow:hidden}
+  .segmented button{height:30px;padding:0 14px;border:0;border-right:1px solid var(--gray-3);background:#fff;
+    color:var(--text-2);font:13px var(--font);cursor:pointer;transition:background .1s,color .1s;white-space:nowrap}
+  .segmented button:last-child{border-right:0}
+  .segmented button:hover{color:var(--blue-6);background:var(--gray-1)}
+  .segmented button.on{background:var(--blue-6);color:#fff}
+  .segmented button.on:hover{background:var(--blue-5)}
+
+  /* ==== Tag ==== */
+  .tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--radius);
+    border:1px solid transparent;font-size:12px;line-height:1;white-space:nowrap}
+  .tag-red{background:var(--red-1);border-color:var(--red-2);color:var(--red-6)}
+  .tag-orange{background:var(--orange-1);border-color:var(--orange-2);color:var(--orange-6)}
+  .tag-purple{background:var(--purple-1);border-color:var(--purple-2);color:var(--purple-6)}
+  .tag-blue{background:var(--blue-1);border-color:var(--blue-2);color:var(--blue-6)}
+  .tag-gray{background:var(--gray-2);border-color:var(--gray-3);color:var(--text-2)}
+  .tag-green{background:var(--green-1);border-color:var(--green-2);color:var(--green-6)}
+  .tag.sm{height:20px;padding:0 6px;font-size:11px}
+  .btn-xs{height:26px;padding:0 10px;font-size:12px}
+  td.ops{width:96px;text-align:right;white-space:nowrap}
+  td.fp{max-width:260px;color:var(--text-2);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .import{margin-top:16px;border-top:1px dashed var(--gray-3);padding-top:12px}
+  .import summary{cursor:pointer;color:var(--text-2);font-size:13px;outline:none}
+  .import summary::marker{color:var(--text-3)}
+  .import textarea{height:90px;margin-top:10px}
+  .import .row{margin-top:10px}
+
+  /* ==== Table ==== */
+  .table-wrap{overflow-x:auto;margin-top:16px;border-top:1px solid var(--gray-3)}
+  table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+  thead th{background:var(--gray-1);color:var(--text-2);font-weight:500;
+    text-align:left;padding:11px 16px;border-bottom:1px solid var(--gray-3);white-space:nowrap}
+  tbody td{padding:11px 16px;border-bottom:1px solid var(--gray-3);vertical-align:middle;color:var(--text-1)}
+  tbody tr.main{cursor:pointer;transition:background .1s}
+  tbody tr.main:hover td{background:var(--gray-1)}
+  td.idx{width:56px;text-align:right;color:var(--text-3);font-variant-numeric:tabular-nums}
+  td.st{width:72px;color:var(--text-2);font-variant-numeric:tabular-nums}
+  td.ms{width:88px;color:var(--text-3);font-variant-numeric:tabular-nums}
+  td.srv{max-width:300px;color:var(--text-2);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  td.url{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+  td.url a{color:var(--blue-6);text-decoration:none}
+  td.url a:hover{text-decoration:underline;color:var(--blue-5)}
+  tr.detail td{background:var(--gray-1);padding:4px 16px 14px 16px;color:var(--text-2);font-size:13px}
+  tr.detail dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:6px 12px;margin:0}
+  tr.detail dt{color:var(--text-3)}
+  tr.detail dd{margin:0;color:var(--text-2);word-break:break-all}
+  .fold{display:none}
+  .empty{padding:48px 16px;text-align:center;color:var(--text-3)}
+  .empty b{display:block;color:var(--text-2);font-weight:500;margin-bottom:4px}
+
+  /* ==== PoC 数据包 ==== */
+  .poc-packets{margin-top:12px}
+  .pkt-title{font-size:12px;color:var(--text-3);margin-bottom:6px}
+  .pkt{border:1px solid var(--gray-3);border-radius:6px;margin:6px 0;overflow:hidden;background:var(--gray-1);font-size:12px}
+  .pkt-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;background:var(--gray-2);color:var(--text-2)}
+  .pkt-head b{font-weight:500;color:var(--text-1)}
+  .pkt-head span{color:var(--text-3);font-variant-numeric:tabular-nums}
+  .pkt pre{margin:0;padding:8px 10px;white-space:pre-wrap;word-break:break-all;max-height:300px;overflow:auto;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text-2)}
+  .pkt-sep{padding:2px 10px;background:var(--gray-2);color:var(--text-3);font-size:11px}
+  .pkt.hit{border-color:var(--red-6);box-shadow:0 0 0 1px var(--red-6) inset}
+  .pkt.hit .pkt-head{background:var(--red-1)}
+  .pkt.hit .pkt-head b{color:var(--red-6)}
+  .pkt.suspect{border-color:var(--orange-6);box-shadow:0 0 0 1px var(--orange-6) inset}
+  .pkt.suspect .pkt-head{background:var(--orange-1)}
+  .pkt.suspect .pkt-head b{color:var(--orange-6)}
+
+  .foot{color:var(--text-3);font-size:12px;line-height:1.9;margin-top:16px}
+  .foot code{background:#fff;border:1px solid var(--gray-3);border-radius:var(--radius);
+    padding:1px 5px;color:var(--text-2);font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+
+  /* ==== 页内确认框（Tauri WebView 里原生 confirm 不可用） ==== */
+  .confirm-mask{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);
+    display:flex;align-items:center;justify-content:center}
+  .confirm-box{background:#fff;border-radius:8px;padding:20px 24px;max-width:500px;width:calc(100% - 40px);
+    box-shadow:0 6px 24px rgba(0,0,0,.2)}
+  .confirm-msg{font-size:14px;line-height:1.7;color:var(--text-1);white-space:pre-wrap;margin-bottom:16px}
+
+  @media (max-width:900px){
+    td.srv,th.srv{display:none}
+    .topnav .hint{display:none}
+    main{padding:12px}
+    .card{padding:16px}
+    .btn-lg{width:100%}
+  }
+</style>
+</head>
+<body>
+<div class="bg-layer"></div>
+<div class="bg-veil"></div>
+
+<div class="topnav">
+  <div class="inner">
+    <img class="logo" src="/logo.ico" alt="emnsoft"
+         onerror="this.onerror=null;this.src='https://www.emnsoft.com/favicon.ico'">
+    <span class="brand">易网管智能检测-NemesIIS<small>ASP.NET 动态编译 RCE</small></span>
+    <span class="tag tag-blue" style="margin-left:2px">CVE-2026-142748</span>
+    <span class="spacer"></span>
+    <span class="hint">指纹识别 · 不发送利用载荷</span>
+    <label class="switch" title="显示/隐藏背景图">
+      <input id="bgToggle" type="checkbox" checked>
+      <span class="track"><i></i></span>背景
+    </label>
+  </div>
+</div>
+
+<main>
+  <section class="card">
+    <h2 class="card-title">目标清单</h2>
+    <p class="card-sub">每行一个 URL / IP / CIDR / 范围，<code>#</code> 开头为注释；重复项自动去重，支持 IPv4 / IPv6</p>
+    <textarea id="urls" class="textarea" spellcheck="false" placeholder="https://Your.domain.name/
+192.168.1.50
+192.168.1.0/24
+192.168.1.1-192.168.1.254
+fe80::1
+# 以 # 开头为注释"></textarea>
+
+    <div class="row" style="margin-top:16px">
+      <span class="field">并发 <input id="conc" class="input num" type="number" value="16" min="1" max="64"></span>
+      <span class="field">超时(秒) <input id="timeout" class="input num" type="number" value="15" min="3" max="60"></span>
+      <span class="field">重试 <input id="retries" class="input num" type="number" value="1" min="0" max="3"></span>
+      <span class="field" title="裸 IP 会按这些端口展开探测">端口 <input id="ports" class="input" style="width:250px" value="80,443,8080,8443,8000,8888,9090,3000,5000,7001"></span>
+      <label class="check"><input id="noproxy" type="checkbox" checked> 直连（忽略系统代理）</label>
+      <label class="check"><input id="fallback" type="checkbox" checked> 协议回退</label>
+      <label class="check"><input id="insecure" type="checkbox" checked> 跳过证书校验</label>
+      <span class="field">探测页面 <input id="aspx" class="input" placeholder="/Default.aspx（可选）" style="width:180px"></span>
+      <span class="field">Host 头 <input id="hosthdr" class="input" placeholder="默认取目标（可选）" style="width:180px"></span>
+    </div>
+
+    <div class="row" style="margin-top:20px">
+      <button id="start" class="btn btn-primary btn-lg">一键排查</button>
+      <button id="stop" class="btn btn-danger btn-lg" disabled>停止</button>
+      <button id="clear" class="btn btn-outline">清空</button>
+      <span id="status" class="status"><i class="dot"></i><span class="msg">就绪</span></span>
+    </div>
+
+    <div class="progress"><div id="bar"></div></div>
+
+    <details class="import">
+      <summary>服务器侧版本核对（可选，能把「疑似」变成「确实 / 不受影响」）</summary>
+      <textarea id="vertext" class="textarea" spellcheck="false" placeholder="每行：主机<TAB>版本或 Release 键
+10.1.2.3	4.8.4813.0
+10.1.2.4	528372
+10.1.2.5	win11-26h2 4.8.10011.0"></textarea>
+      <div class="row">
+        <button id="applyVer" class="btn btn-primary">应用版本</button>
+        <span id="verstatus" class="status"><i class="dot"></i><span class="msg">取版本：mscorlib.dll 的 ProductVersion</span></span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <code style="font-size:11.5px;color:var(--text-3);word-break:break-all">(Get-Item "$env:windir\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll").VersionInfo.ProductVersion</code>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <span style="font-size:12px;color:var(--text-3)">一键输出 主机IP+版本（IPv4/IPv6，直接粘贴到上面）：</span>
+      </div>
+      <div class="row" style="margin-top:4px">
+        <code style="font-size:11.5px;color:var(--blue-6);word-break:break-all">$v=(Get-Item "$env:windir\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll").VersionInfo.ProductVersion; Get-NetIPAddress -AddressFamily IPv4,IPv6 | Where-Object {$_.IPAddress -notmatch '^(127\.|::1$|fe80:|169\.254\.)'} | ForEach-Object { "$($_.IPAddress)`t$v" }</code>
+      </div>
+    </details>
+  </section>
+
+  <section class="stats">
+    <div class="stat gray"><div class="k"><i></i>已排查</div><div class="v" id="s-total">0</div></div>
+    <div class="stat red"><div class="k"><i></i>确实受影响</div><div class="v" id="s-confirmed">0</div></div>
+    <div class="stat orange"><div class="k"><i></i>疑似受影响</div><div class="v" id="s-likely">0</div></div>
+    <div class="stat green"><div class="k"><i></i>不受影响</div><div class="v" id="s-notaff">0</div></div>
+    <div class="stat"><div class="k"><i></i>未知</div><div class="v" id="s-unknown">0</div></div>
+    <div class="stat"><div class="k"><i></i>不可达</div><div class="v" id="s-unreach">0</div></div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div class="segmented" id="filters">
+        <button class="on" data-f="all">全部</button>
+        <button data-f="CONFIRMED">确实受影响</button>
+        <button data-f="LIKELY">疑似</button>
+        <button data-f="NOT_AFFECTED">不受影响</button>
+        <button data-f="UNKNOWN">未知</button>
+        <button data-f="UNREACHABLE">不可达</button>
+      </div>
+      <span class="spacer" style="flex:1"></span>
+      <input id="search" class="input" placeholder="搜索目标 / 服务器 / 证据" style="width:240px">
+      <label class="check" title="向目标发送非破坏性探测请求，需已获授权">
+        <input id="ack" type="checkbox"> 已获授权
+      </label>
+      <button id="pocAll" class="btn btn-outline" disabled title="对所有 确实/疑似 受影响的目标执行非破坏性注入验证">一键全部 PoC</button>
+      <button id="copyAff" class="btn btn-outline" disabled title="复制需在服务器侧核对补丁的主机">复制受影响清单</button>
+      <button id="csv" class="btn btn-outline" disabled>导出 CSV</button>
+      <button id="json" class="btn btn-outline" disabled>导出 JSON</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:right">#</th><th>影响</th><th>指纹判定</th>
+            <th class="fp">指纹</th><th>目标</th><th style="text-align:right">操作</th>
+          </tr>
+        </thead>
+        <tbody id="tbody">
+          <tr><td colspan="6" class="empty"><b>暂无数据</b>粘贴目标清单后点击「一键排查」</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <h2 class="card-title" style="margin:0">历史任务</h2>
+      <span class="spacer" style="flex:1"></span>
+      <button id="hlist" class="btn btn-outline">刷新</button>
+    </div>
+    <div class="table-wrap" style="margin-top:12px">
+      <table>
+        <thead><tr><th>ID</th><th>类型</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody id="htbody"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<div id="gateMask" class="confirm-mask" style="display:none">
+  <div class="confirm-box">
+    <h3 style="margin:0 0 12px">使用授权与法律声明</h3>
+    <div class="confirm-msg">
+1. 本工具仅用于已获授权的安全测试、漏洞排查与整改验证。
+2. 使用前必须取得目标系统所有者的书面授权；禁止对未授权目标进行扫描或注入验证。
+3. 使用本工具产生的任何行为与后果由使用者自行承担，与工具作者无关。
+4. 请遵守所在国家/地区的法律法规。
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:12px;cursor:pointer">
+      <input type="checkbox" id="gateAck" style="margin-top:2px"> 我已阅读并同意上述声明，且已获得目标系统的书面授权
+    </label>
+    <div style="font-size:13px;margin-bottom:6px">请手动输入承诺（不含引号）：<b>我承诺仅用于授权的安全测试</b></div>
+    <input type="text" id="gateInput" class="input" placeholder="在此输入上述承诺" style="width:100%;box-sizing:border-box;margin-bottom:16px">
+    <div class="row" style="justify-content:flex-end">
+      <button id="gateBtn" class="btn btn-danger" disabled>同意并进入</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirmMask" class="confirm-mask" style="display:none">
+  <div class="confirm-box">
+    <div id="confirmMsg" class="confirm-msg"></div>
+    <div class="row" style="justify-content:flex-end">
+      <button id="confirmCancel" class="btn btn-outline">取消</button>
+      <button id="confirmOk" class="btn btn-danger">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const el = {
+    urls: $('#urls'), conc: $('#conc'), timeout: $('#timeout'), retries: $('#retries'),
+    noproxy: $('#noproxy'), fallback: $('#fallback'), insecure: $('#insecure'),
+    start: $('#start'), stop: $('#stop'), clear: $('#clear'),
+    ports: $('#ports'),
+    status: $('#status'), statusMsg: $('#status .msg'), bar: $('#bar'), tbody: $('#tbody'),
+    filters: $('#filters'), search: $('#search'), csv: $('#csv'), json: $('#json'), copyAff: $('#copyAff'),
+    ack: $('#ack'), pocAll: $('#pocAll'), vertext: $('#vertext'), applyVer: $('#applyVer'), verstMsg: $('#verstatus .msg'),
+    aspx: $('#aspx'), hosthdr: $('#hosthdr'),
+    hlist: $('#hlist'), htbody: $('#htbody'),
+    confirmMask: $('#confirmMask'), confirmMsg: $('#confirmMsg'), confirmOk: $('#confirmOk'), confirmCancel: $('#confirmCancel'),
+    gateMask: $('#gateMask'), gateAck: $('#gateAck'), gateInput: $('#gateInput'), gateBtn: $('#gateBtn'),
+  };
+
+  // ---- 首次使用：授权确认 + 手动输入承诺 ----
+  const GATE_TEXT = '我承诺仅用于授权的安全测试';
+  function gateState() {
+    const ok = el.gateAck.checked && el.gateInput.value.trim() === GATE_TEXT;
+    el.gateBtn.disabled = !ok;
+    return ok;
+  }
+  el.gateAck.addEventListener('change', gateState);
+  el.gateInput.addEventListener('input', gateState);
+  el.gateBtn.addEventListener('click', () => {
+    if (!gateState()) return;
+    try { localStorage.setItem('nemesiis.agree', '1'); } catch (e) {}
+    el.gateMask.style.display = 'none';
+  });
+
+  // 指纹判定
+  const V = {
+    'ASPNET-CONFIRMED': ['tag-red', 'ASP.NET'],
+    'ASPNET-SUSPECT': ['tag-orange', '疑似 ASP.NET'],
+    'DOTNET-CORE': ['tag-purple', 'Core'],
+    'NOT-ASPNET': ['tag-gray', '非 ASP.NET'],
+    'UNREACHABLE': ['tag-gray', '不可达'],
+  };
+  // 影响结论
+  const I = {
+    CONFIRMED: ['tag-red', '确实受影响'],
+    LIKELY: ['tag-orange', '疑似受影响'],
+    NOT_AFFECTED: ['tag-green', '不受影响'],
+    UNKNOWN: ['tag-gray', '未知'],
+    UNREACHABLE: ['tag-gray', '不可达'],
+  };
+  const POC = {
+    NOT_RUN: ['tag-gray', '未验证'], INJECTION_CONFIRMED: ['tag-red', '注入确认'],
+    INJECTION_SUSPECT: ['tag-orange', '注入疑似'], PATCHED: ['tag-green', '未复现'],
+    BLOCKED: ['tag-gray', '被拦截'], ERROR: ['tag-gray', '失败'], SKIPPED: ['tag-gray', '跳过'],
+  };
+
+  let results = [], running = false, ctrl = null, filter = 'all', total = 0, byIdx = new Map();
+
+  const lvl = (r) => (r.impact && r.impact.level) || 'UNKNOWN';
+  const ms = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 's' : n + 'ms');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const dash = (s) => (s && String(s).trim()) ? s : '-';
+  const fpSummary = (r) => (r.fingerprint && r.fingerprint.signals && r.fingerprint.signals.length) ? fpBrief(r) : '-';
+  function fpBrief(r) {
+    const f = r.fingerprint || {}, parts = [];
+    if (f.iis) parts.push('IIS ' + f.iis);
+    if (f.aspnet_clr) parts.push('ASP.NET ' + f.aspnet_clr);
+    if (f.aspnet_mvc) parts.push('MVC ' + f.aspnet_mvc);
+    if (f.products && f.products.length) parts.push(f.products.join('/'));
+    if (f.legacy_path) parts.push('legacy:' + f.legacy_path);
+    if (f.cookieless) parts.push('cookieless:' + f.cookieless);
+    return parts.length ? parts.join(' · ') : '-';
+  }
+  const pocEligible = (r) => (r.verdict === 'ASPNET-CONFIRMED' || r.verdict === 'ASPNET-SUSPECT') &&
+    (lvl(r) === 'LIKELY' || lvl(r) === 'CONFIRMED');
+
+  function say(text, state) {
+    el.statusMsg.textContent = text;
+    el.status.className = 'status' + (state === 'running' ? ' running' : state === 'error' ? ' error' : '');
+  }
+
+  function stats() {
+    const c = { total: results.length, CONFIRMED: 0, LIKELY: 0, NOT_AFFECTED: 0, UNKNOWN: 0, UNREACHABLE: 0 };
+    for (const r of results) c[lvl(r)] = (c[lvl(r)] || 0) + 1;
+    $('#s-total').textContent = c.total;
+    $('#s-confirmed').textContent = c.CONFIRMED;
+    $('#s-likely').textContent = c.LIKELY;
+    $('#s-notaff').textContent = c.NOT_AFFECTED;
+    $('#s-unknown').textContent = c.UNKNOWN;
+    $('#s-unreach').textContent = c.UNREACHABLE;
+    el.bar.style.width = total ? Math.min(100, (c.total / total) * 100) + '%' : '0';
+    const has = results.length > 0;
+    el.csv.disabled = el.json.disabled = !has;
+    el.copyAff.disabled = !(c.CONFIRMED + c.LIKELY);
+    el.pocAll.disabled = !el.ack.checked || !results.some(pocEligible);
+    syncPocButtons();
+  }
+
+  function syncPocButtons() {
+    for (const b of el.tbody.querySelectorAll('button[data-poc]')) {
+      const r = byIdx.get(+b.dataset.poc);
+      b.disabled = !el.ack.checked || !r || !pocEligible(r);
+      b.title = b.disabled ? (el.ack.checked ? '该目标不满足 PoC 条件' : '需先勾选「已获授权」') : '非破坏性注入验证（4 个请求）';
+    }
+  }
+
+  function detailRows(r) {
+    const rows = [];
+    if (r.impact && r.impact.reasons && r.impact.reasons.length) rows.push(['影响依据', r.impact.reasons.join('；')]);
+    if (r.impact && (r.impact.branch || r.impact.version || r.impact.fixed)) {
+      rows.push(['版本/分支', dash([r.impact.branch, r.impact.version, r.impact.fixed ? '修复 ' + r.impact.fixed : ''].filter(Boolean).join('  '))]);
+      rows.push(['判定来源', r.impact.source || '-']);
+    }
+    if (r.fingerprint && r.fingerprint.signals && r.fingerprint.signals.length) rows.push(['指纹证据', r.fingerprint.signals.join('；')]);
+    if (r.poc) {
+      rows.push(['PoC 结论', `${(POC[r.poc.status] || ['', r.poc.status])[1]}：${r.poc.message}`]);
+      const pc = r.poc.precheck || {};
+      rows.push(['PoC 前置', `cookieless=${dash(pc.cookieless)} · legacy=${dash(pc.legacy_path)} · baseline=${pc.baseline || '-'}`]);
+      if (r.poc.requests && r.poc.requests.length) {
+        rows.push(['PoC 请求', r.poc.requests.map((q) => `HTTP ${q.status || '-'} · ${q.note} · ${q.line_len || 0}B`).join(' → ')]);
+      }
+      if (r.poc.hints && r.poc.hints.length) rows.push(['排查提示', r.poc.hints.join('；')]);
+    }
+    if (r.final_url && r.final_url !== r.target) rows.push(['最终 URL', r.final_url]);
+    if (r.remote_ip) rows.push(['远程地址', r.remote_ip]);
+    if (r.tls_version || r.cert_not_after) rows.push(['TLS / 证书', dash([r.tls_version, r.cert_not_after].filter(Boolean).join(' 到期 '))]);
+    if (r.title) rows.push(['页面标题', r.title]);
+    if (r.evidence && r.evidence.length) rows.push(['原始证据', r.evidence.join('；')]);
+    if (r.error) rows.push(['失败原因', r.error]);
+    return rows;
+  }
+
+  // PoC 原始数据包：便于人工复核；注入确认/疑似时按受影响程度着色。
+  function pocPackets(r) {
+    const poc = r.poc;
+    if (!poc || !poc.requests || !poc.requests.length) return '';
+    const blocks = poc.requests.map((q, i) => {
+      const isInj = (q.note || '').indexOf('注入探测') >= 0;
+      const echoed = (q.response_raw || '').indexOf('NEMESIIS-RCE:') >= 0;
+      const hit = poc.status === 'INJECTION_CONFIRMED' && isInj && echoed;
+      const suspect = poc.status === 'INJECTION_SUSPECT' && isInj && q.status === 500;
+      const cls = hit ? 'pkt hit' : suspect ? 'pkt suspect' : 'pkt';
+      const badge = hit ? '<span class="tag tag-red sm">受影响 · 注入确认</span>'
+        : suspect ? '<span class="tag tag-orange sm">疑似受影响</span>' : '';
+      const reqRaw = q.request_raw || `GET ${q.target || ''} HTTP/1.1`;
+      const respRaw = q.response_raw || ((q.resp_line ? q.resp_line + '\r\n' : '') + '（无响应正文）');
+      return `<div class="${cls}">
+        <div class="pkt-head"><b>#${i + 1} ${esc(q.note || '请求')}</b><span>HTTP ${q.status || '-'}</span><span>请求行 ${q.line_len || 0}B</span>${badge}</div>
+        <pre>${esc(reqRaw)}</pre>
+        <div class="pkt-sep">—— 响应 ——</div>
+        <pre>${esc(respRaw)}</pre>
+      </div>`;
+    }).join('');
+    return `<div class="poc-packets"><div class="pkt-title">PoC 数据包（原始字节）</div>${blocks}</div>`;
+  }
+
+  function rowHTML(r) {
+    const [icls, ilabel] = I[lvl(r)] || I.UNKNOWN;
+    const [vcls, vlabel] = V[r.verdict] || ['tag-gray', r.verdict];
+    const p = r.poc ? (POC[r.poc.status] || ['tag-gray', r.poc.status]) : null;
+    const pocBtn = pocEligible(r)
+      ? `<button class="btn btn-outline btn-xs" data-poc="${r.index}">PoC</button>`
+      : `<button class="btn btn-outline btn-xs" data-poc="${r.index}" disabled>PoC</button>`;
+    const fp = fpBrief(r);
+    const url = /^https?:\/\//i.test(r.target)
+      ? `<a href="${esc(r.target)}" target="_blank" rel="noreferrer noopener">${esc(r.target)}</a>`
+      : esc(r.target);
+    const search = esc((r.target + ' ' + fp + ' ' + (r.evidence || []).join(' ') + ' ' + (r.error || '') + ' ' + r.verdict + ' ' + lvl(r)).toLowerCase());
+    const det = detailRows(r);
+    const pkts = pocPackets(r);
+    const dtr = (det.length || pkts)
+      ? `<tr class="detail fold" data-detail="${r.index}"><td></td><td colspan="5">` +
+        (det.length ? `<dl>${det.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '') +
+        pkts +
+        `</td></tr>`
+      : '';
+    const pocTag = p ? ` <span class="tag ${p[0]} sm">${p[1]}</span>` : '';
+    return `<tr class="main" data-idx="${r.index}" data-key="${lvl(r)}" data-search="${search}">
+      <td class="idx">${r.index}</td>
+      <td><span class="tag ${icls}">${ilabel}</span>${pocTag}</td>
+      <td><span class="tag ${vcls} sm">${vlabel}</span></td>
+      <td class="fp" title="${esc(fp)}">${esc(fp)}</td>
+      <td class="url">${url}</td>
+      <td class="ops">${pocBtn}</td>
+    </tr>${dtr}`;
+  }
+
+  function append(r) {
+    const emptyRow = el.tbody.querySelector('.empty');
+    if (emptyRow) emptyRow.parentElement.remove();
+    byIdx.set(r.index, r);
+    el.tbody.insertAdjacentHTML('beforeend', rowHTML(r));
+    const rows = el.tbody.querySelectorAll('tr.main');
+    const tr = rows[rows.length - 1];
+    // 只有单个目标时自动展开详情，让证据/影响依据直接可见
+    if (results.length === 1) tr.classList.add('open');
+    applyFilter(tr);
+  }
+
+  function replaceRow(r, forceOpen) {
+    byIdx.set(r.index, r);
+    const tr = el.tbody.querySelector(`tr.main[data-idx="${r.index}"]`);
+    const det = el.tbody.querySelector(`tr.detail[data-detail="${r.index}"]`);
+    const open = (tr && tr.classList.contains('open')) || forceOpen;
+    if (tr) tr.remove();
+    if (det) det.remove();
+    const tmp = document.createElement('tbody');
+    tmp.innerHTML = rowHTML(r);
+    const ntr = tmp.querySelector('tr.main'), ndet = tmp.querySelector('tr.detail');
+    el.tbody.appendChild(ntr);
+    if (ndet) el.tbody.appendChild(ndet);
+    if (open) { ntr.classList.add('open'); if (ndet) ndet.classList.remove('fold'); }
+    applyFilter(ntr);
+    syncPocButtons();
+  }
+
+  function applyFilter(row) {
+    const q = el.search.value.trim().toLowerCase();
+    for (const tr of el.tbody.querySelectorAll('tr.main')) {
+      if (row && tr !== row) continue;
+      const det = tr.nextElementSibling;
+      const show = (filter === 'all' || tr.dataset.key === filter) && (!q || tr.dataset.search.includes(q));
+      tr.classList.toggle('fold', !show);
+      if (det && det.classList.contains('detail')) det.classList.toggle('fold', !show || !tr.classList.contains('open'));
+    }
+  }
+  const applyAll = () => applyFilter(null);
+
+  el.tbody.addEventListener('click', (e) => {
+    const pocBtn = e.target.closest('button[data-poc]');
+    if (pocBtn) {
+      e.stopPropagation();
+      const r = byIdx.get(+pocBtn.dataset.poc);
+      if (r) runPoC(r);
+      return;
+    }
+    const row = e.target.closest('tr.main');
+    if (!row || e.target.closest('a')) return;
+    row.classList.toggle('open');
+    const det = row.nextElementSibling;
+    if (det && det.classList.contains('detail')) det.classList.toggle('fold', !row.classList.contains('open'));
+  });
+
+  el.filters.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-f]');
+    if (!btn) return;
+    for (const b of el.filters.querySelectorAll('button')) b.classList.toggle('on', b === btn);
+    filter = btn.dataset.f;
+    applyAll();
+  });
+  el.search.addEventListener('input', applyAll);
+
+  function setRunning(on) {
+    running = on;
+    el.start.disabled = on;
+    el.stop.disabled = !on;
+  }
+
+  function reset() {
+    results = []; total = 0; byIdx.clear();
+    el.tbody.innerHTML = '<tr><td colspan="6" class="empty"><b>暂无数据</b>粘贴目标清单后点击「一键排查」</td></tr>';
+    el.bar.style.width = '0';
+    say('就绪');
+    stats();
+  }
+
+  function payloadCommon() {
+    return {
+      timeoutMs: (+el.timeout.value) * 1000,
+      insecure: el.insecure.checked,
+      noproxy: el.noproxy.checked,
+      ack: el.ack.checked,
+      aspx: el.aspx.value.trim(),
+      hosthdr: el.hosthdr.value.trim(),
+    };
+  }
+
+  async function start() {
+    const text = el.urls.value;
+    if (!text.trim()) { say('请先填写目标清单', 'error'); return; }
+    reset();
+    setRunning(true);
+    say('正在连接…', 'running');
+    ctrl = new AbortController();
+    const payload = Object.assign(payloadCommon(), {
+      urls: text,
+      concurrency: +el.conc.value,
+      retries: +el.retries.value,
+      fallback: el.fallback.checked,
+      ports: el.ports.value,
+    });
+    const t0 = Date.now();
+    try {
+      const resp = await fetch('/api/scan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload), signal: ctrl.signal,
+      });
+      if (!resp.ok) throw new Error((await resp.text()).trim() || ('HTTP ' + resp.status));
+      await readSSE(resp, handleScanEvent);
+      if (running) say('连接结束（' + ms(Date.now() - t0) + '）');
+    } catch (err) {
+      if (err.name === 'AbortError') say('已停止（' + ms(Date.now() - t0) + '），已完成 ' + results.length + ' 个');
+      else say('出错：' + err.message, 'error');
+    } finally {
+      setRunning(false);
+      stats();
+    }
+  }
+
+  async function readSSE(resp, onEvent) {
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of chunk.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          try { onEvent(JSON.parse(line.slice(6))); } catch (e) { console.error(e); }
+        }
+      }
+    }
+  }
+
+  function handleScanEvent(ev) {
+    if (ev.type === 'start') {
+      total = ev.total;
+      say('开始排查 ' + ev.total + ' 个目标' + (ev.dup ? '（已跳过 ' + ev.dup + ' 个重复）' : '') + '…', 'running');
+      stats();
+    } else if (ev.type === 'result') {
+      results.push(ev.result);
+      append(ev.result);
+      stats();
+      say('进度 ' + results.length + '/' + total, 'running');
+    } else if (ev.type === 'done') {
+      const sm = ev.summary || {};
+      const parts = ['完成 ' + results.length + '/' + (sm.total || total)];
+      if (sm.affected) parts.push('受影响面 ' + sm.affected + ' 个');
+      if (sm.cancelled) parts.push('（已中断）');
+      if (sm.elapsedMs) parts.push('总耗时 ' + ms(sm.elapsedMs));
+      say(parts.join(' · '), sm.cancelled ? 'error' : 'ok');
+      if (!sm.cancelled) el.bar.style.width = '100%';
+      setRunning(false);
+      stats();
+    }
+  }
+
+  // ---- PoC: 单个 ----
+  async function runPoC(r) {
+    if (!el.ack.checked) { say('PoC 需要先勾选「已获授权」', 'error'); return; }
+    const body = Object.assign(payloadCommon(), { result: r });
+    say('PoC 验证中：' + r.target, 'running');
+    try {
+      const resp = await fetch('/api/poc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!resp.ok) throw new Error((await resp.text()).trim() || ('HTTP ' + resp.status));
+      const data = await resp.json();
+      const target = byIdx.get(data.index);
+      if (target) { target.poc = data.poc; target.impact = data.impact; replaceRow(target, true); }
+      const p = data.poc || {};
+      say('PoC ' + ((POC[p.status] || ['', p.status])[1]) + '：' + r.target, p.status === 'INJECTION_CONFIRMED' ? 'error' : 'ok');
+      stats();
+    } catch (err) {
+      say('PoC 失败：' + err.message, 'error');
+    }
+  }
+
+  // ---- 页内确认框（Tauri WebView 里原生 confirm 不可用） ----
+  function askConfirm(msg, onOk) {
+    el.confirmMsg.textContent = msg;
+    el.confirmMask.style.display = 'flex';
+    el.confirmOk.onclick = () => { el.confirmMask.style.display = 'none'; onOk(); };
+    el.confirmCancel.onclick = () => { el.confirmMask.style.display = 'none'; };
+  }
+
+  // ---- PoC: 全部 ----
+  async function runPoCAll() {
+    if (!el.ack.checked) { say('PoC 需要先勾选「已获授权」', 'error'); return; }
+    const targets = results.filter(pocEligible);
+    if (!targets.length) { say('没有满足条件的目标（需 ASP.NET 指纹且结论为确实/疑似）', 'error'); return; }
+    askConfirm(`将对 ${targets.length} 个目标执行注入验证（每个目标多个请求，注入 Shared Sub New 回显主机名）。\n\n请确认已获得这些目标的书面授权。是否继续？`, () => execPoCAll(targets));
+  }
+
+  async function execPoCAll(targets) {
+    el.pocAll.disabled = true;
+    say('一键全部 PoC：准备 ' + targets.length + ' 个目标…', 'running');
+    const body = Object.assign(payloadCommon(), { results: targets, concurrency: 3, ack: true });
+    let done = 0, tint = 'ok';
+    try {
+      const resp = await fetch('/api/poc/all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!resp.ok) throw new Error((await resp.text()).trim() || ('HTTP ' + resp.status));
+      await readSSE(resp, (ev) => {
+        if (ev.type === 'start') {
+          say(`一键全部 PoC：0/${ev.total}`, 'running');
+        } else if (ev.type === 'poc') {
+          done = ev.done;
+          const target = byIdx.get(ev.index);
+          if (target) { target.poc = ev.poc; target.impact = ev.impact; replaceRow(target); }
+          if (ev.poc && ev.poc.status === 'INJECTION_CONFIRMED') tint = 'error';
+          say(`一键全部 PoC：${done}/${ev.total}`, 'running');
+          stats();
+        } else if (ev.type === 'done') {
+          say(`PoC 完成 ${ev.total ?? done} 个` + (ev.elapsedMs ? ' · ' + ms(ev.elapsedMs) : ''), tint);
+        }
+      });
+    } catch (err) {
+      say('一键全部 PoC 失败：' + err.message, 'error');
+    } finally {
+      stats();
+    }
+  }
+
+  // ---- 版本核对导入 ----
+  function hostMatch(rh, h) {
+    if (rh === h) return true;
+    if (h.includes(':')) return false;
+    const rhHost = rh.includes(':') ? rh.slice(0, rh.lastIndexOf(':')) : rh;
+    return rhHost === h || rhHost.endsWith('.' + h);
+  }
+
+  async function applyVersions() {
+    const text = el.vertext.value;
+    if (!text.trim()) { el.verstMsg.textContent = '请先粘贴「主机 + 版本」'; return; }
+    el.verstMsg.textContent = '应用中…';
+    try {
+      const resp = await fetch('/api/versions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      if (!resp.ok) throw new Error((await resp.text()).trim() || ('HTTP ' + resp.status));
+      const data = await resp.json();
+      let applied = 0, failed = 0;
+      for (const item of data.items || []) {
+        if (item.error) { failed++; continue; }
+        const host = (item.host || '').toLowerCase();
+        for (const r of results) {
+          if (hostMatch((r.host || '').toLowerCase(), host)) {
+            r.impact = item.impact;
+            replaceRow(r);
+            applied++;
+          }
+        }
+      }
+      stats();
+      el.verstMsg.textContent = `已应用 ${applied} 条` + (failed ? `，${failed} 条解析失败` : '') + (applied === 0 ? '（结果列表中无匹配主机）' : '');
+    } catch (err) {
+      el.verstMsg.textContent = '失败：' + err.message;
+    }
+  }
+
+  // ---- 历史任务（加密 SQLite） ----
+  const HKIND = { 'scan': '扫描', 'web-scan': '扫描', 'poc': '单点 PoC', 'poc-all': '批量 PoC' };
+
+  async function loadHistory() {
+    try {
+      const resp = await fetch('/api/history');
+      if (!resp.ok) { el.htbody.innerHTML = '<tr><td colspan="4" class="empty">读取失败（HTTP ' + resp.status + '）</td></tr>'; return; }
+      const data = await resp.json();
+      const items = data.items || [];
+      if (!items.length) { el.htbody.innerHTML = '<tr><td colspan="4" class="empty">暂无历史任务</td></tr>'; return; }
+      el.htbody.innerHTML = items.map((t) => `<tr>
+        <td>${t.id}</td>
+        <td>${HKIND[t.kind] || t.kind}</td>
+        <td>${esc(t.created_at || '')}</td>
+        <td style="text-align:right"><button class="btn btn-outline btn-xs" data-hload="${t.id}">加载</button> <button class="btn btn-outline btn-xs" data-hdel="${t.id}">删除</button></td>
+      </tr>`).join('');
+      say('历史任务：' + items.length + ' 条');
+    } catch (err) {
+      el.htbody.innerHTML = '<tr><td colspan="4" class="empty">读取失败：' + esc(err.message) + '</td></tr>';
+    }
+  }
+
+  function restoreResults(list) {
+    reset();
+    results = list;
+    for (const r of results) append(r);
+    stats();
+    say('已加载历史任务：' + results.length + ' 个结果');
+  }
+
+  async function loadHistoryTask(id) {
+    try {
+      const resp = await fetch('/api/history?id=' + id);
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const d = data.data;
+      if (data.kind === 'web-scan' || data.kind === 'scan') {
+        const list = Array.isArray(d) ? d : (d.results || []);
+        if (d.urls) el.urls.value = d.urls;
+        restoreResults(list);
+      } else if (data.kind === 'poc-all') {
+        // 直接展开 poc 结果，回填已有列表对应项
+        const list = (d && d.results) || [];
+        for (const item of list) {
+          const target = byIdx.get(item.index);
+          if (target) { target.poc = item.poc; target.impact = item.impact; replaceRow(target, true); }
+        }
+        stats();
+        say('已加载批量 PoC 历史：' + list.length + ' 条');
+      } else if (data.kind === 'poc') {
+        // 单点 PoC：重建一条结果，展示 PoC 数据包与结论
+        const poc = d.poc || null;
+        const impact = d.impact || null;
+        const level = impact && impact.level;
+        let verdict = 'NOT-ASPNET';
+        if (level === 'CONFIRMED' || level === 'LIKELY' ||
+            (poc && (poc.status === 'INJECTION_CONFIRMED' || poc.status === 'INJECTION_SUSPECT'))) {
+          verdict = 'ASPNET-CONFIRMED';
+        }
+        if (d.target) el.urls.value = d.target;
+        restoreResults([{ index: 1, target: d.target || '', verdict, fingerprint: null, impact, poc }]);
+      } else {
+        say('已加载任务 #' + id + '（类型 ' + (HKIND[data.kind] || data.kind) + '）');
+      }
+    } catch (err) {
+      say('加载历史失败：' + err.message, 'error');
+    }
+  }
+
+  async function delHistoryTask(id) {
+    askConfirm('删除历史任务 #' + id + '？', async () => {
+      try {
+        const resp = await fetch('/api/history?id=' + id, { method: 'DELETE' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        loadHistory();
+      } catch (err) {
+        say('删除失败：' + err.message, 'error');
+      }
+    });
+  }
+
+  el.hlist.addEventListener('click', loadHistory);
+  el.htbody.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.hload) loadHistoryTask(+b.dataset.hload);
+    else if (b.dataset.hdel) delHistoryTask(+b.dataset.hdel);
+  });
+
+  const stopScan = () => { if (ctrl) ctrl.abort(); };
+
+  el.start.addEventListener('click', start);
+  el.stop.addEventListener('click', stopScan);
+  el.pocAll.addEventListener('click', runPoCAll);
+  el.ack.addEventListener('change', stats);
+  el.applyVer.addEventListener('click', applyVersions);
+  el.clear.addEventListener('click', () => { el.urls.value = ''; reset(); });
+
+  function download(name, text, type) {
+    const blob = new Blob(['\ufeff' + text], { type: type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  }
+  const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  el.csv.addEventListener('click', () => {
+    const head = ['index', 'impact_level', 'impact_label', 'branch', 'version', 'fixed', 'impact_source',
+      'verdict', 'fingerprint', 'iis', 'aspnet_clr', 'products', 'status',
+      'target', 'final_url', 'poc_status', 'poc_message', 'poc_precheck',
+      'impact_reasons', 'evidence', 'error'];
+    const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [head.map(q).join(',')];
+    for (const r of results) {
+      const f = r.fingerprint || {}, im = r.impact || {}, pc = (r.poc && r.poc.precheck) || {};
+      lines.push([r.index, im.level, (I[im.level] || ['', im.level])[1], im.branch, im.version, im.fixed, im.source,
+        r.verdict, fpBrief(r), f.iis, f.aspnet_clr, (f.products || []).join('/'), r.status,
+        r.target, r.final_url, (r.poc && r.poc.status) || '', (r.poc && r.poc.message) || '',
+        r.poc ? `cookieless=${pc.cookieless || '-'}; legacy=${pc.legacy_path || '-'}; baseline=${pc.baseline || '-'}` : '',
+        (im.reasons || []).join(' | '), (r.evidence || []).join(' | '), r.error].map(q).join(','));
+    }
+    download('nemesiis-scan-' + stamp() + '.csv', lines.join('\r\n'), 'text/csv;charset=utf-8');
+  });
+  el.copyAff.addEventListener('click', async () => {
+    const hit = results.filter((r) => lvl(r) === 'CONFIRMED' || lvl(r) === 'LIKELY');
+    const text = hit.map((r) => [r.target, lvl(r), fpBrief(r), ((r.impact && r.impact.reasons) || []).join('; ')].join('\t')).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      say('已复制 ' + hit.length + ' 条受影响主机（可直接粘进排查表）');
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+      say('已复制 ' + hit.length + ' 条受影响主机');
+    }
+  });
+  el.json.addEventListener('click', () => {
+    download('nemesiis-scan-' + stamp() + '.json', JSON.stringify(results, null, 2), 'application/json');
+  });
+
+  const bgToggle = $('#bgToggle');
+  const applyBg = (on) => {
+    document.body.classList.toggle('no-bg', !on);
+    bgToggle.checked = on;
+    try { localStorage.setItem('nemesiis.bg', on ? '1' : '0'); } catch (e) {}
+  };
+  bgToggle.addEventListener('change', () => applyBg(bgToggle.checked));
+  try { if (localStorage.getItem('nemesiis.bg') === '0') applyBg(false); } catch (e) {}
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!running) start(); }
+  });
+
+  // 首次使用：展示授权声明与承诺输入，同意后才进入
+  try {
+    if (localStorage.getItem('nemesiis.agree') === '1') el.gateMask.style.display = 'none';
+    else el.gateMask.style.display = 'flex';
+  } catch (e) {}
+
+  // 启动时从 SQLite 设置里加载默认端口，并自动加载历史任务
+  (async () => {
+    try {
+      const resp = await fetch('/api/settings');
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.ports) el.ports.value = data.ports;
+      }
+    } catch (e) {}
+    loadHistory();
+  })();
+
+  stats();
+})();
+</script>
+</body>
+</html>

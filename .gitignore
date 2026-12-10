@@ -1,6 +1,5 @@
 # 编译产物
 cve-2026-142748-scan
-dist/
 易网管智能检测-NemesIIS/
 *.zip
 

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,7 +35,19 @@ var logoICO []byte
 //go:embed bg.png
 var bgPNG []byte
 
-const maxWebTargets = 20000
+// maxWebTargets Web 单次排查的目标上限（展开后）。超出部分截断并在结果中明确提示。
+const maxWebTargets = 100000
+
+// 页面心跳：浏览器关闭后超过该时间无心跳，自动退出进程，避免后台残留。
+const heartbeatTimeout = 45 * time.Second
+
+var lastHeartbeat atomic.Int64 // 最近一次页面活动（打开页面或心跳）
+var pageActivated atomic.Bool  // 是否已有页面连上过（未连过不启用自动退出）
+
+func touchHeartbeat() {
+	lastHeartbeat.Store(time.Now().UnixNano())
+	pageActivated.Store(true)
+}
 
 type scanRequest struct {
 	URLs        string `json:"urls"`
@@ -68,13 +81,14 @@ type summaryCounts struct {
 	Duplicates int            `json:"duplicates"`
 }
 
-func startWeb(addr string) {
+func runWeb(addr string, ctx context.Context, autoExit bool) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
+		touchHeartbeat()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(indexHTML)
@@ -90,11 +104,13 @@ func startWeb(addr string) {
 		_, _ = w.Write(bgPNG)
 	})
 	mux.HandleFunc("/api/scan", handleScan)
+	mux.HandleFunc("/api/scan/stop", handleScanStop)
 	mux.HandleFunc("/api/versions", handleVersions)
 	mux.HandleFunc("/api/poc", handlePoC)
 	mux.HandleFunc("/api/poc/all", handlePoCAll)
 	mux.HandleFunc("/api/history", handleHistory)
 	mux.HandleFunc("/api/settings", handleSettings)
+	mux.HandleFunc("/api/heartbeat", handleHeartbeat)
 
 	if !strings.Contains(addr, ":") {
 		addr = ":" + addr
@@ -109,7 +125,25 @@ func startWeb(addr string) {
 	if !isLoopbackAddr(addr) {
 		log.Printf("[web] 警告：监听地址 %s 不是本机回环地址，页面与 API 均无鉴权，任何能访问该端口的人都可发起扫描或 PoC。仅用于受控内网，切勿直接暴露到公网。", addr)
 	}
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if autoExit {
+		log.Printf("[web] 页面全部关闭超过 %s 后将自动退出（服务器常驻请加 -auto-exit=false）", heartbeatTimeout)
+		go watchHeartbeat(ctx, srv)
+	}
+	// Ctrl+C / SIGTERM：优雅关闭，等进行中的请求收尾
+	var shuttingDown atomic.Bool
+	go func() {
+		<-ctx.Done()
+		if shuttingDown.Load() { // 心跳超时已走完关闭流程，不再重复打印
+			return
+		}
+		log.Printf("收到退出信号，正在关闭 Web 服务…")
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	err := srv.ListenAndServe()
+	shuttingDown.Store(true) // main 返回时的 defer cancel 一定在此之后，不会误打印
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		const inUse = "address already in use"
 		msg := err.Error()
 		if strings.Contains(msg, inUse) || strings.Contains(msg, "bind: ") {
@@ -117,6 +151,58 @@ func startWeb(addr string) {
 		}
 		fatalf("Web 服务启动失败: %v", err)
 	}
+	log.Printf("Web 服务已退出")
+}
+
+// handleHeartbeat 页面心跳：证明还有浏览器页面开着。
+func handleHeartbeat(w http.ResponseWriter, r *http.Request) {
+	touchHeartbeat()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// watchHeartbeat 页面全部关闭超过 heartbeatTimeout 后自动退出。
+// 只有在至少打开过一次页面后才生效，避免刚启动还没来得及开浏览器就退出。
+func watchHeartbeat(ctx context.Context, srv *http.Server) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if !pageActivated.Load() {
+				continue
+			}
+			if time.Since(time.Unix(0, lastHeartbeat.Load())) > heartbeatTimeout {
+				log.Printf("页面已关闭超过 %s，自动退出", heartbeatTimeout)
+				sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = srv.Shutdown(sctx)
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// 当前进行中的扫描的取消函数（页面点「停止」时调用，优雅收尾而不是直接断开）
+var (
+	scanStopMu sync.Mutex
+	scanStopFn context.CancelFunc
+)
+
+func handleScanStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "只支持 POST", http.StatusMethodNotAllowed)
+		return
+	}
+	scanStopMu.Lock()
+	fn := scanStopFn
+	scanStopMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
 func portOf(addr string) string {
@@ -213,13 +299,25 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	// 客户端断开或点「停止」都会取消 ctx；停止是优雅取消，进行中的请求结果仍会推完
+	clientCtx := r.Context()
+	ctx, cancel := context.WithCancel(clientCtx)
+	scanStopMu.Lock()
+	scanStopFn = cancel
+	scanStopMu.Unlock()
+	defer func() {
+		scanStopMu.Lock()
+		scanStopFn = nil
+		scanStopMu.Unlock()
+		cancel()
+	}()
 	results := make(chan Result, conc)
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, conc)
 
 	go func() {
 		defer close(results)
+		defer wg.Wait() // LIFO：先等在途 worker 全部结束再 close，防止 send on closed channel
 		for i, t := range targets {
 			select {
 			case <-ctx.Done():
@@ -241,18 +339,18 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 						select {
 						case results <- Result{Index: i + 1, Target: t, Verdict: VerdictUnreachable,
 							Err: fmt.Sprintf("内部错误: %v", r)}:
-						case <-ctx.Done():
+						case <-clientCtx.Done():
 						}
 					}
 				}()
 				res := probe(cfg, i+1, t)
+				// 只有客户端真正断开才丢弃结果；点「停止」时进行中的结果照常送达
 				select {
 				case results <- res:
-				case <-ctx.Done():
+				case <-clientCtx.Done():
 				}
 			}(i, t)
 		}
-		wg.Wait()
 	}()
 
 	counts := make(map[string]int, 5)

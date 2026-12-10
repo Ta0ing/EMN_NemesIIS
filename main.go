@@ -25,12 +25,14 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"os/signal"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"text/tabwriter"
 	"time"
 )
@@ -535,7 +537,7 @@ func main() {
 	pocConcFlag := flag.Int("poc-c", 2, "PoC 验证并发数")
 	pocAspxFlag := flag.String("aspx", "", "PoC 前置探测（基线/cookieless/三点遍历）使用的页面路径；注入请求使用 writeup 的 WinSxS 路径")
 	pocHostFlag := flag.String("hosthdr", "", "PoC 请求的 Host 头（默认由目标推导）")
-	winSxSFlag := flag.String("winsxs", "", "覆盖注入探测的 WinSxS 目录名（逗号分隔），默认使用内置 12 个常见 4.x/2.0/3.5 目录名")
+	winSxSFlag := flag.String("winsxs", "", "覆盖注入探测的 WinSxS 目录名（逗号分隔），默认使用内置 35 个常见 4.x/2.0/3.5 目录名")
 	dotsFlag := flag.Int("dots", 8, "注入路径的 '...' 穿越段数量（webroot 很深的站点如 Exchange/SharePoint 可调大）")
 	rawDumpFlag := flag.Bool("raw-dump", false, "只打印 PoC 原始请求模板（Host 用占位符），不发包")
 	labFlag := flag.Bool("lab", false, "启动本地靶场，用于演示/CTF 演练（不产生外部流量）")
@@ -543,7 +545,20 @@ func main() {
 	labAddrFlag := flag.String("lab-addr", "127.0.0.1:18301", "靶场监听地址")
 	webFlag := flag.Bool("web", false, "启动 Web 排查页面（默认 http://127.0.0.1:7777）")
 	addrFlag := flag.String("addr", "127.0.0.1:7777", "Web 模式监听地址，如需同网段访问用 -addr :7777")
+	autoExitFlag := flag.Bool("auto-exit", true, "Web 模式：浏览器页面全部关闭超过 45 秒后自动退出（服务器场景用 -auto-exit=false 关闭）")
 	flag.Parse()
+
+	// Ctrl+C / SIGTERM 优雅退出：第一次信号进入收尾，第二次强制退出。
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	go func() {
+		<-ctx.Done()
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+		<-ch
+		fmt.Fprintln(os.Stderr, "\n再次收到中断信号，强制退出")
+		os.Exit(130)
+	}()
 
 	if *labFlag {
 		startLabMock(*labAddrFlag, *labModeFlag)
@@ -554,16 +569,17 @@ func main() {
 		return
 	}
 	if *webFlag {
-		startWeb(*addrFlag)
+		runWeb(*addrFlag, ctx, *autoExitFlag)
 		return
 	}
 	// Windows 双击运行（GUI 子系统无控制台、无参数）→ 默认启动 Web 并打开浏览器。
+	// 桌面模式下强制开启「页面关闭自动退出」，避免进程残留后台。
 	if len(os.Args) == 1 && !hasConsole() {
 		go func() {
 			time.Sleep(800 * time.Millisecond)
 			openBrowser("http://" + displayAddr(*addrFlag))
 		}()
-		startWeb(*addrFlag)
+		runWeb(*addrFlag, ctx, true)
 		return
 	}
 
@@ -593,10 +609,22 @@ func main() {
 	sem := make(chan struct{}, maxInt(1, *concFlag))
 	var wg sync.WaitGroup
 	var done int64
+	cancelled := false
 
+launch:
 	for i, t := range targets {
+		select {
+		case <-ctx.Done():
+			// Ctrl+C：不再派发新目标，剩余标记为已取消，进行中的等其超时收尾
+			cancelled = true
+			for j := i; j < len(targets); j++ {
+				results[j] = Result{Index: j + 1, Target: targets[j], Verdict: VerdictUnreachable, Err: "已取消（Ctrl+C）"}
+			}
+			fmt.Fprintf(os.Stderr, "\n收到中断信号，停止派发新目标（剩余 %d 个标记为已取消），等待进行中的请求收尾…（再按一次 Ctrl+C 强制退出）\n", len(targets)-i)
+			break launch
+		case sem <- struct{}{}:
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(i int, t string) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -610,6 +638,9 @@ func main() {
 		}(i, t)
 	}
 	wg.Wait()
+	if cancelled {
+		fmt.Fprintln(os.Stderr, "已收尾完成，以下为部分结果。")
+	}
 
 	if *versionsFlag != "" {
 		if n, err := applyVersionFile(results, *versionsFlag); err != nil {

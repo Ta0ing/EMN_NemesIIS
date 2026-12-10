@@ -122,8 +122,12 @@ func expandCIDR(ip net.IP, ipnet *net.IPNet, ports []int) []string {
 		}
 		total := 1 << (32 - ones)
 		base := binary.BigEndian.Uint32(ip.To4())
-		out := make([]string, 0, total*len(ports))
-		for i := 0; i < total; i++ {
+		lo, hi := 0, total
+		if total >= 4 { // 跳过网络号与广播地址（/31、/32 按 RFC 3021 不跳）
+			lo, hi = 1, total-1
+		}
+		out := make([]string, 0, (hi-lo)*len(ports))
+		for i := lo; i < hi; i++ {
 			b := make(net.IP, 4)
 			binary.BigEndian.PutUint32(b, base+uint32(i))
 			out = append(out, ipPortURLs(b, ports)...)
